@@ -1,7 +1,7 @@
 using SocketChat;
 using System.Net.Sockets;
 
-if (args.Length == 0)
+if (args.Length < 2)
 {
     PrintarUso();
     return 1;
@@ -16,32 +16,49 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
-    int minhaPorta = 0;
-    string meuNome = string.Empty;
-    var portasDosAmiguinhos = new List<int>();
-
-    var primeiroArgumento = args[0].ToLowerInvariant();
-
-    if (int.TryParse(primeiroArgumento, out var minhaPortaFormatada))
-    {
-        minhaPorta = minhaPortaFormatada;
-        meuNome = LerTexto(args, 1, $"peer-{minhaPorta}");
-
-        for (int i = 2; i < args.Length; i++)
-        {
-            if (int.TryParse(args[i], out var portaDoAmiguinho))
-            {
-                portasDosAmiguinhos.Add(portaDoAmiguinho);
-            }
-        }
-    }
-    else
+    if (!int.TryParse(args[0], out var minhaPorta))
     {
         PrintarUso();
         return 1;
     }
 
-    await SessaoChat.ExecutarAsync(minhaPorta, meuNome, portasDosAmiguinhos, cancellationToken.Token);
+    var meuNome = args[1].Trim();
+    if (string.IsNullOrWhiteSpace(meuNome))
+    {
+        PrintarUso();
+        return 1;
+    }
+
+    var peersIniciais = new List<(string Host, int Porta)>();
+    for (int i = 2; i < args.Length; i++)
+    {
+        var arg = args[i];
+        if (arg.Contains(':'))
+        {
+            var pedacos = arg.Split(':');
+            if (pedacos.Length == 2 && int.TryParse(pedacos[1], out var porta))
+            {
+                peersIniciais.Add((pedacos[0], porta));
+            }
+            else
+            {
+                PrintarUso();
+                return 1;
+            }
+        }
+        else if (i + 1 < args.Length && int.TryParse(args[i + 1], out var portaSeguinte))
+        {
+            peersIniciais.Add((arg, portaSeguinte));
+            i++;
+        }
+        else
+        {
+            PrintarUso();
+            return 1;
+        }
+    }
+
+    await SessaoChat.ExecutarAsync(minhaPorta, meuNome, peersIniciais, cancellationToken.Token);
     return 0;
 }
 catch (OperationCanceledException)
@@ -55,20 +72,17 @@ catch (SocketException ex)
     return 1;
 }
 
-static string LerTexto(string[] args, int index, string fallback) =>
-    args.Length > index && !string.IsNullOrWhiteSpace(args[index]) ? args[index] : fallback;
-
 static void PrintarUso()
 {
-    Console.WriteLine("Uso: SocketChat <sua_porta> [seu_nome] [porta_do_amiguinho]");
+    Console.WriteLine("Uso: SocketChat <sua_porta> <seu_nome> [host_do_amigo:porta ou host_do_amigo porta...]");
     Console.WriteLine();
     Console.WriteLine("Parâmetros:");
     Console.WriteLine("  <sua_porta>       (Obrigatório) A porta em que você vai escutar por conexões.");
-    Console.WriteLine("  [seu_nome]        (Opcional) Seu apelido no chat. Padrão: peer-<sua_porta>");
-    Console.WriteLine("  [porta_do_amigo]  (Opcional) A porta de um peer para se conectar logo ao iniciar.");
+    Console.WriteLine("  <seu_nome>        (Obrigatório) Seu apelido no chat.");
+    Console.WriteLine("  [amigo]           (Opcional) Host e porta do peer (ex: 192.168.1.15:5001 ou 192.168.1.15 5001).");
     Console.WriteLine();
     Console.WriteLine("Exemplos:");
-    Console.WriteLine("  dotnet run -- 5000");
     Console.WriteLine("  dotnet run -- 5000 Joao");
-    Console.WriteLine("  dotnet run -- 5000 Joao 5001");
+    Console.WriteLine("  dotnet run -- 5000 Joao 192.168.1.15:5001");
+    Console.WriteLine("  dotnet run -- 5000 Joao 192.168.1.15 5001");
 }

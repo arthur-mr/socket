@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Sockets;
 
 namespace SocketChat;
@@ -10,18 +11,18 @@ public static class SessaoChat
     private const string ComandoConectar = "/connect";
     private const string ComandoMensagemPrivada = "/msg";
 
-    private static readonly ConcurrentDictionary<int, PeerConectado> PeersConectados = new();
+    private static readonly ConcurrentDictionary<string, PeerConectado> PeersConectados = new();
 
-    public static async Task ExecutarAsync(int minhaPorta, string meuNome, IEnumerable<int> portasDosAmiguinhos, CancellationToken tokenCancelamento)
+    public static async Task ExecutarAsync(int minhaPorta, string meuNome, IEnumerable<(string Host, int Porta)> peersIniciais, CancellationToken tokenCancelamento)
     {
         using var ctsSessao = CancellationTokenSource.CreateLinkedTokenSource(tokenCancelamento);
         using var listener = Conexao.CriarListener(minhaPorta);
 
         _ = Task.Run(() => LoopAceitacaoAsync(listener, minhaPorta, meuNome, ctsSessao.Token), ctsSessao.Token);
 
-        foreach (var porta in portasDosAmiguinhos)
+        foreach (var (host, porta) in peersIniciais)
         {
-            _ = Task.Run(() => ConectarAoPeerAsync(porta, minhaPorta, meuNome, ctsSessao.Token), ctsSessao.Token);
+            _ = Task.Run(() => ConectarAoPeerAsync(host, porta, minhaPorta, meuNome, ctsSessao.Token), ctsSessao.Token);
         }
 
         await LoopEnvioAsync(minhaPorta, meuNome, ctsSessao);
@@ -46,7 +47,7 @@ public static class SessaoChat
             {
                 var socketEntrada = await listener.AcceptAsync(tokenCancelamento);
                 socketEntrada.NoDelay = true;
-                _ = Task.Run(() => LidarComHandshakeERegistrarAsync(socketEntrada, minhaPorta, meuNome, tokenCancelamento), tokenCancelamento);
+                _ = Task.Run(() => LidarComHandshakeERegistrarAsync(socketEntrada, minhaPorta, meuNome, null, tokenCancelamento), tokenCancelamento);
             }
             catch (OperationCanceledException)
             {
@@ -62,21 +63,22 @@ public static class SessaoChat
         }
     }
 
-    public static async Task ConectarAoPeerAsync(int portaDoAmiguinho, int minhaPorta, string meuNome, CancellationToken tokenCancelamento)
+    public static async Task ConectarAoPeerAsync(string host, int portaDoAmiguinho, int minhaPorta, string meuNome, CancellationToken tokenCancelamento)
     {
-        if (portaDoAmiguinho == minhaPorta || PeersConectados.ContainsKey(portaDoAmiguinho))
+        var chave = $"{host}:{portaDoAmiguinho}";
+        if (PeersConectados.ContainsKey(chave) || (EhLoopback(host) && portaDoAmiguinho == minhaPorta))
             return;
 
         try
         {
-            var socket = await Conexao.ConectarAsync(portaDoAmiguinho, tokenCancelamento);
-            await LidarComHandshakeERegistrarAsync(socket, minhaPorta, meuNome, tokenCancelamento);
+            var socket = await Conexao.ConectarAsync(host, portaDoAmiguinho, tokenCancelamento);
+            await LidarComHandshakeERegistrarAsync(socket, minhaPorta, meuNome, host, tokenCancelamento);
         }
         catch (Exception ex)
         {
             if (!tokenCancelamento.IsCancellationRequested)
             {
-                Console.WriteLine($"[Falha ao conectar na porta {portaDoAmiguinho}: {ex.Message}]");
+                Console.WriteLine($"[Falha ao conectar em {host}:{portaDoAmiguinho}: {ex.Message}]");
             }
         }
     }
@@ -85,6 +87,7 @@ public static class SessaoChat
         Socket socket,
         int minhaPorta,
         string meuNome,
+        string? hostConectado = null,
         CancellationToken tokenCancelamento = default)
     {
         var ctsPeer = CancellationTokenSource.CreateLinkedTokenSource(tokenCancelamento);
@@ -108,8 +111,10 @@ public static class SessaoChat
             }
 
             var portaRemota = handshakeEntrada.PortaEscutaRemetente;
-            
-            if (portaRemota == minhaPorta)
+            var hostRemoto = hostConectado ?? ObterHostRemoto(socket);
+            var chave = $"{hostRemoto}:{portaRemota}";
+
+            if (EhLoopback(hostRemoto) && portaRemota == minhaPorta)
             {
                 socket.Dispose();
                 return;
@@ -118,28 +123,29 @@ public static class SessaoChat
             var peer = new PeerConectado()
             {
                 Socket = socket,
-                Host = Convencoes.IP_PADRAO,
+                Host = hostRemoto,
                 PortaDeEscuta = portaRemota,
                 Nome = handshakeEntrada.NomeRemetente,
                 CancellationToken = ctsPeer
             };
 
-            if (!PeersConectados.TryAdd(portaRemota, peer))
+            if (!PeersConectados.TryAdd(chave, peer))
             {
                 socket.Dispose();
                 ctsPeer.Dispose();
                 return;
             }
 
-            Console.WriteLine($"\n[+] Conectado a '{peer.Nome}' (Porta {portaRemota}). Total de peers: {PeersConectados.Count}");
+            Console.WriteLine($"\n[+] Conectado a '{peer.Nome}' ({hostRemoto}:{portaRemota}). Total de peers: {PeersConectados.Count}");
 
             if (handshakeEntrada.Peers is not null)
             {
                 foreach (var descoberto in handshakeEntrada.Peers)
                 {
-                    if (descoberto.Porta != minhaPorta && !PeersConectados.ContainsKey(descoberto.Porta))
+                    var chaveDescoberto = $"{descoberto.Host}:{descoberto.Porta}";
+                    if (!PeersConectados.ContainsKey(chaveDescoberto) && !(EhLoopback(descoberto.Host) && descoberto.Porta == minhaPorta))
                     {
-                        _ = Task.Run(() => ConectarAoPeerAsync(descoberto.Porta, minhaPorta, meuNome, tokenCancelamento), tokenCancelamento);
+                        _ = Task.Run(() => ConectarAoPeerAsync(descoberto.Host, descoberto.Porta, minhaPorta, meuNome, tokenCancelamento), tokenCancelamento);
                     }
                 }
             }
@@ -163,6 +169,7 @@ public static class SessaoChat
 
     private static async Task LoopRecebimentoAsync(PeerConectado peer, int minhaPorta, string meuNome)
     {
+        var chave = $"{peer.Host}:{peer.PortaDeEscuta}";
         try
         {
             while (!peer.CancellationToken.IsCancellationRequested)
@@ -182,9 +189,10 @@ public static class SessaoChat
                         {
                             foreach (var p in mensagem.Peers)
                             {
-                                if (p.Porta != minhaPorta && !PeersConectados.ContainsKey(p.Porta))
+                                var chaveDescoberto = $"{p.Host}:{p.Porta}";
+                                if (!PeersConectados.ContainsKey(chaveDescoberto) && !(EhLoopback(p.Host) && p.Porta == minhaPorta))
                                 {
-                                    _ = Task.Run(() => ConectarAoPeerAsync(p.Porta, minhaPorta, meuNome, peer.CancellationToken.Token));
+                                    _ = Task.Run(() => ConectarAoPeerAsync(p.Host, p.Porta, minhaPorta, meuNome, peer.CancellationToken.Token));
                                 }
                             }
                         }
@@ -200,7 +208,7 @@ public static class SessaoChat
         catch (Exception) { }
         finally
         {
-            PeersConectados.TryRemove(peer.PortaDeEscuta, out _);
+            PeersConectados.TryRemove(chave, out _);
             try
             {
                 peer.Socket.Shutdown(SocketShutdown.Both);
@@ -208,7 +216,7 @@ public static class SessaoChat
             catch { }
             peer.Socket.Dispose();
 
-            Console.WriteLine($"\n[-] Desconectado de '{peer.Nome}' (Porta {peer.PortaDeEscuta}). Peers ativos: {PeersConectados.Count}");
+            Console.WriteLine($"\n[-] Desconectado de '{peer.Nome}' ({peer.Host}:{peer.PortaDeEscuta}). Peers ativos: {PeersConectados.Count}");
         }
     }
 
@@ -243,14 +251,24 @@ public static class SessaoChat
                 {
                     var partes = linha.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                     
-                    if (partes.Length == 2 && int.TryParse(partes[1], out var portaAlvo))
+                    if (partes.Length == 2 && partes[1].Contains(':'))
                     {
-                        _ = Task.Run(() => ConectarAoPeerAsync(portaAlvo, minhaPorta, meuNome, ctsSessao.Token));
+                        var pedacos = partes[1].Split(':');
+                        if (pedacos.Length == 2 && int.TryParse(pedacos[1], out var portaAlvo))
+                        {
+                            var hostAlvo = pedacos[0];
+                            _ = Task.Run(() => ConectarAoPeerAsync(hostAlvo, portaAlvo, minhaPorta, meuNome, ctsSessao.Token));
+                            continue;
+                        }
                     }
-                    else
+                    else if (partes.Length == 3 && int.TryParse(partes[2], out var portaAlvo))
                     {
-                        Console.WriteLine("Uso: /connect <porta>");
+                        var hostAlvo = partes[1];
+                        _ = Task.Run(() => ConectarAoPeerAsync(hostAlvo, portaAlvo, minhaPorta, meuNome, ctsSessao.Token));
+                        continue;
                     }
+
+                    Console.WriteLine("Uso: /connect <host> <porta> ou /connect <host:porta>");
                     continue;
                 }
 
@@ -384,9 +402,25 @@ public static class SessaoChat
         {
             foreach (var p in peersAtuais)
             {
-                Console.WriteLine($"  - {p.Nome} (Porta {p.PortaDeEscuta})");
+                Console.WriteLine($"  - {p.Nome} ({p.Host}:{p.PortaDeEscuta})");
             }
         }
         Console.WriteLine($"Total: {peersAtuais.Count} conexões diretas.\n");
     }
+
+    private static string ObterHostRemoto(Socket socket)
+    {
+        if (socket.RemoteEndPoint is IPEndPoint ipEp)
+        {
+            var addr = ipEp.Address;
+            return addr.IsIPv4MappedToIPv6 ? addr.MapToIPv4().ToString() : addr.ToString();
+        }
+
+        return "127.0.0.1";
+    }
+
+    private static bool EhLoopback(string host) =>
+        host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+        host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+        host.Equals("::1", StringComparison.OrdinalIgnoreCase);
 }

@@ -20,7 +20,7 @@ public static class Conexao
         return listener;
     }
 
-    public static async Task<Socket> ConectarAsync(int portaDoAmiguinho, CancellationToken cancellationToken)
+    public static async Task<Socket> ConectarAsync(string host, int portaDoAmiguinho, CancellationToken cancellationToken)
     {
         var socket = new Socket(
             addressFamily: AddressFamily.InterNetwork,
@@ -32,7 +32,7 @@ public static class Conexao
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TempoLimiteConexao);
-            await socket.ConnectAsync(Convencoes.IP_PADRAO, portaDoAmiguinho, timeout.Token);
+            await socket.ConnectAsync(host, portaDoAmiguinho, timeout.Token);
             return socket;
         }
         catch
