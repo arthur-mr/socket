@@ -14,11 +14,11 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "C:\\Users\\Usuário\\Furb\\SocketCHat\\SocketChat.csproj",
+      "projectUniqueName": "C:\\Users\\Usuário\\socket\\SocketChat.csproj",
       "projectName": "SocketChat",
-      "projectPath": "C:\\Users\\Usuário\\Furb\\SocketCHat\\SocketChat.csproj",
+      "projectPath": "C:\\Users\\Usuário\\socket\\SocketChat.csproj",
       "packagesPath": "C:\\Users\\Usuário\\.nuget\\packages\\",
-      "outputPath": "C:\\Users\\Usuário\\Furb\\SocketCHat\\obj\\",
+      "outputPath": "C:\\Users\\Usuário\\socket\\obj\\",
       "projectStyle": "PackageReference",
       "fallbackFolders": [
         "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"

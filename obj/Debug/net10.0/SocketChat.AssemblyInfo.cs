@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("SocketChat")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+ad84dcac024e4261b29e709a4a95d60b36e712c2")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+f41d1aad6557459a5f128245a947f296e54a86ce")]
 [assembly: System.Reflection.AssemblyProductAttribute("SocketChat")]
 [assembly: System.Reflection.AssemblyTitleAttribute("SocketChat")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
